@@ -1,0 +1,21 @@
+{
+  "name": "t3bip6-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bridge between the T3Bip6 watch app and the local T3 Code server",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "login": "node src/login.js",
+    "smoke": "node src/smoke.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright-core": "^1.65.2",
+    "sharp": "^0.35.6"
+  }
+}
