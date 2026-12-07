@@ -24,6 +24,13 @@ running T3 Code server through T3's own MCP endpoint, the same interface the
   It refreshes every 4 s while the agent is working.
 - **Reply** by **voice** (system dictation), **typing** (system keyboard), or **Quick replies**
   ("Continue", "Yes, go ahead", "Run the tests…").
+- **Projects**: browse by project, then start a **new thread** there by voice or typing.
+- **Stop** a running agent. **Activity** shows the agent's recent steps (commands, edits, tool calls).
+- **Quick replies** can be customised in the Zepp app settings (separate them with `|`).
+- **Remote T3**: the real T3 web UI, mirrored from headless Chrome on the PC at watch size.
+  Tap = tap, swipe up/down = scroll, swipe left = toolbar (Type, Voice, Enter, Esc, Back, Home,
+  Zoom, Reload, Exit), swipe right = leave. A frame is ~18 KB and refreshes every 4 s. This is the
+  way to handle **permission approvals** and anything the native screens don't cover.
 - **Answer agent questions**: when a thread is waiting on a multiple-choice question, the
   options appear as buttons. Permission approvals still need T3 itself.
 - **Media**: any image, HTML file, video or web link that a message mentions gets a button.
@@ -86,12 +93,19 @@ All routes need the `x-api-key` header (or `?key=`).
 | Method | Path | |
 |---|---|---|
 | GET | `/api/health` | bridge + T3 status |
-| GET | `/api/threads?limit=20` | thread summaries |
+| GET | `/api/projects` | projects, most recently used first |
+| GET | `/api/threads?limit=20&projectId=` | thread summaries (optionally one project) |
+| POST | `/api/threads` | start a thread `{projectId?, text}` |
+| POST | `/api/threads/:id/stop` | interrupt the running turn |
+| GET | `/api/threads/:id/activity?limit=25` | recent agent steps |
 | GET | `/api/threads/:id?limit=6` | `{thread, messages[], questions[]}` |
 | POST | `/api/threads/:id/messages` | `{text, mode?: auto/queue/steer/restart}` |
 | POST | `/api/threads/:id/answers` | `{requestId, answers: {questionId: value}}` |
 | GET | `/api/media/:mediaId?zoom=1&colors=96&frames=16` | renders and returns `{key, kind, pages, frameMs?}` |
 | GET | `/api/render/:key/:page.png` | one rendered page |
+| POST | `/api/remote/open` | `{threadId?, zoom?}`: open the mirrored T3 UI, returns `{key}` |
+| GET | `/api/remote/frame` | current screenshot key (unchanged screen = same key) |
+| POST | `/api/remote/tap` / `scroll` / `type` / `key` | `{x,y,w,h}` / `{dy}` / `{text, submit}` / `{key}` |
 
 The bridge only renders media that it found in a thread's messages, and it looks media up by an
 opaque id, never by a raw path.
@@ -105,10 +119,12 @@ bridge/            Node bridge (no build step)
   src/threads.js   thread/message shaping, media registry
   src/text.js      markdown → watch text, media detection
   src/media.js     image / HTML / video → PNG pages
+  src/remote.js    mirrored T3 web UI (headless Chrome, signed in with a pairing code)
 watch/             Zepp OS 4 app (zeus)
   app-side/        side service (phone): relays to the bridge, file transfer
   setting/         Zepp app settings page (bridge URL + key)
-  page/gt/*        home, thread, compose, quick, viewer
+  page/gt/*        home, projects, thread, activity, compose, quick, viewer, remote
+  lib/files.js     receives images pushed over Bluetooth
   lib/ui.js        tiny scrolling layout kit
 ```
 
@@ -116,6 +132,8 @@ watch/             Zepp OS 4 app (zeus)
 
 - Voice and keyboard input use the system `createKeyboard`. If the firmware or region doesn't
   offer them to apps, the compose screen says so, and Quick replies still work.
-- Permission approvals (as opposed to questions) can't be answered through T3's MCP interface yet.
+- Permission approvals can't be answered through T3's MCP interface, so use Remote T3 for those.
+- The remote view signs in with a pairing code and keeps its session in `bridge/.data/remote-state.json`.
+  Headless Chrome closes after 10 minutes without use.
 - Possible next steps: buzz the watch when a thread finishes (app-service polling), per-project
   filters, and custom quick replies set from the phone settings page.

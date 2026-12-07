@@ -20,6 +20,7 @@ AppSettingsPage({
       ),
       field("Bridge URL", "bridgeUrl", "http://192.168.0.27:8787"),
       field("API key", "apiKey", "from bridge/.data/config.json"),
+      field("Quick replies (separate with |)", "quickReplies", "Continue | Yes, go ahead | Stop and wait for me"),
       Text(
         { paragraph: true, style: { fontSize: "13px", color: "#777", marginTop: "12px" } },
         "Away from home: use your PC's Tailscale address (100.x.y.z:8787) with Tailscale on the phone, or an https tunnel URL.",

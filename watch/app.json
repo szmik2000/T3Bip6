@@ -5,8 +5,8 @@
     "appName": "T3 Chat",
     "appType": "app",
     "version": {
-      "code": 1,
-      "name": "0.1.0"
+      "code": 2,
+      "name": "0.2.0"
     },
     "icon": "icon.png",
     "vender": "t3bip6",
@@ -33,7 +33,10 @@
             "page/gt/thread/index.page",
             "page/gt/compose/index.page",
             "page/gt/quick/index.page",
-            "page/gt/viewer/index.page"
+            "page/gt/viewer/index.page",
+            "page/gt/projects/index.page",
+            "page/gt/activity/index.page",
+            "page/gt/remote/index.page"
           ]
         },
         "app-side": {

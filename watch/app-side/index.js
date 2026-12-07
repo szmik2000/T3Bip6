@@ -63,6 +63,13 @@ AppSideService(
       return { queued: true, name };
     },
 
+    /** Runs a remote-view action, then pushes the new screenshot unless the watch already has it. */
+    async remote(path, body, have) {
+      const frame = body === undefined ? await api("GET", path) : await api("POST", path, body);
+      if (frame && frame.key && frame.key !== have) await this.sendPage({ key: frame.key, index: 0 });
+      return frame;
+    },
+
     onRequest(req, res) {
       const p = req.params || {};
       const reply = (promise) =>
@@ -73,10 +80,34 @@ AppSideService(
       switch (req.method) {
         case "config.get": {
           const c = config();
-          return res(null, { configured: Boolean(c.url && c.key), url: c.url });
+          const quick = String(settingsLib.getItem("quickReplies") || "")
+            .split(/\||\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          return res(null, { configured: Boolean(c.url && c.key), url: c.url, quickReplies: quick });
         }
+        case "projects.list":
+          return reply(api("GET", "/api/projects"));
         case "threads.list":
-          return reply(api("GET", `/api/threads?limit=${p.limit || 20}`));
+          return reply(api("GET", `/api/threads?limit=${p.limit || 20}${p.projectId ? `&projectId=${encodeURIComponent(p.projectId)}` : ""}`));
+        case "thread.launch":
+          return reply(api("POST", "/api/threads", { projectId: p.projectId, text: p.text }));
+        case "thread.stop":
+          return reply(api("POST", `/api/threads/${encodeURIComponent(p.id)}/stop`, {}));
+        case "thread.activity":
+          return reply(api("GET", `/api/threads/${encodeURIComponent(p.id)}/activity?limit=${p.limit || 25}`));
+        case "remote.open":
+          return reply(this.remote("/api/remote/open", { threadId: p.threadId, zoom: p.zoom }, p.have));
+        case "remote.frame":
+          return reply(this.remote("/api/remote/frame", undefined, p.have));
+        case "remote.tap":
+          return reply(this.remote("/api/remote/tap", { x: p.x, y: p.y, w: p.w, h: p.h }, p.have));
+        case "remote.scroll":
+          return reply(this.remote("/api/remote/scroll", { dy: p.dy }, p.have));
+        case "remote.type":
+          return reply(this.remote("/api/remote/type", { text: p.text, submit: Boolean(p.submit) }, p.have));
+        case "remote.key":
+          return reply(this.remote("/api/remote/key", { key: p.key }, p.have));
         case "thread.get":
           return reply(api("GET", `/api/threads/${encodeURIComponent(p.id)}?limit=${p.limit || 6}`));
         case "thread.send":

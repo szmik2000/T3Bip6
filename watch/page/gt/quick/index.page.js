@@ -26,9 +26,21 @@ Page(
     },
 
     build() {
-      const col = (this.state.col = new Column(u(20)));
+      this.state.col = new Column(u(20));
+      this.render(REPLIES);
+      // Replies set in the Zepp app settings page replace the defaults.
+      this.request({ method: "config.get", params: {} })
+        .then((cfg) => {
+          if (cfg && cfg.quickReplies && cfg.quickReplies.length) this.render(cfg.quickReplies);
+        })
+        .catch(() => {});
+    },
+
+    render(replies) {
+      const col = this.state.col;
+      col.clear();
       col.text("Quick reply", { size: u(26), color: C.accent, alignH: align.CENTER_H, gapAfter: u(12) });
-      for (const text of REPLIES) {
+      for (const text of replies) {
         col.card([{ text, size: u(22) }], { onTap: () => this.send(text) });
       }
       col.end();

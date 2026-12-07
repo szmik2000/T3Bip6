@@ -70,6 +70,16 @@ Page(
       push({ url: "page/gt/compose/index.page", params: JSON.stringify({ id: this.state.id, mode }) });
     },
 
+    stop() {
+      toast("Stopping…");
+      this.request({ method: "thread.stop", params: { id: this.state.id } })
+        .then(() => {
+          toast("Stopped");
+          this.load(true);
+        })
+        .catch((err) => toast((err && err.message) || "Stop failed"));
+    },
+
     answer(q, option) {
       toast("Sending answer…");
       this.request({
@@ -99,6 +109,13 @@ Page(
         { label: "Type", onTap: () => this.openCompose("text") },
         { label: "Quick", onTap: () => push({ url: "page/gt/quick/index.page", params: JSON.stringify({ id: this.state.id }) }) },
       ], { size: u(21) });
+
+      const tools = [
+        { label: "Activity", onTap: () => push({ url: "page/gt/activity/index.page", params: JSON.stringify({ id: this.state.id, title }) }) },
+        { label: "Remote", color: 0x23305a, onTap: () => push({ url: "page/gt/remote/index.page", params: JSON.stringify({ threadId: this.state.id }) }) },
+      ];
+      if (d && d.thread.active) tools.unshift({ label: "Stop", color: 0x5a1a1a, onTap: () => this.stop() });
+      col.buttons(tools, { size: u(19), h: u(54) });
 
       if (this.state.error) {
         col.card([{ text: this.state.error, color: C.err, size: u(20) }]);

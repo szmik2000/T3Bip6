@@ -1,16 +1,20 @@
 // Dictate or type a reply, check it, send it.
 import { BasePage } from "@zeppos/zml/base-page";
-import { back } from "@zos/router";
+import * as router from "@zos/router";
 import * as ui from "@zos/ui";
 import { Column, C, u, toast } from "../../../lib/ui";
 
 Page(
   BasePage({
-    state: { id: "", mode: "voice", text: "", col: null, sending: false, note: "" },
+    // target: "thread" (reply), "new" (start a thread in projectId), "remote" (type into the remote T3 view)
+    state: { id: "", target: "thread", projectId: "", projectTitle: "", mode: "voice", text: "", col: null, sending: false, note: "" },
 
     onInit(params) {
       const p = typeof params === "string" ? JSON.parse(params || "{}") : params || {};
       this.state.id = p.id;
+      this.state.target = p.target || "thread";
+      this.state.projectId = p.projectId || "";
+      this.state.projectTitle = p.projectTitle || "";
       this.state.mode = p.mode || "voice";
     },
 
@@ -40,7 +44,7 @@ Page(
           },
           onCancel: () => {
             this.closeKeyboard();
-            if (!this.state.text) back();
+            if (!this.state.text) router.back();
             else this.render();
           },
         });
@@ -58,14 +62,24 @@ Page(
       }
     },
 
-    send() {
+    send(submit = true) {
       if (this.state.sending || !this.state.text) return;
       this.state.sending = true;
       this.render();
-      this.request({ method: "thread.send", params: { id: this.state.id, text: this.state.text } })
-        .then(() => {
-          toast("Sent");
-          back();
+      const { target, text } = this.state;
+      const call =
+        target === "remote" ? { method: "remote.type", params: { text, submit } }
+        : target === "new" ? { method: "thread.launch", params: { projectId: this.state.projectId, text } }
+        : { method: "thread.send", params: { id: this.state.id, text } };
+      this.request(call)
+        .then((res) => {
+          toast(target === "new" ? "Thread started" : "Sent");
+          if (target === "new" && res && res.id) {
+            const go = router.replace || router.push;
+            go({ url: "page/gt/thread/index.page", params: JSON.stringify({ id: res.id, title: res.title }) });
+          } else {
+            router.back();
+          }
         })
         .catch((err) => {
           this.state.sending = false;
@@ -77,10 +91,15 @@ Page(
     render() {
       const col = this.state.col;
       col.clear();
-      col.text(this.state.mode === "voice" ? "Voice reply" : "Typed reply", { size: u(26), color: C.accent, alignH: ui.align.CENTER_H, gapAfter: u(10) });
+      const heading =
+        this.state.target === "new" ? `New thread${this.state.projectTitle ? ` · ${this.state.projectTitle}` : ""}`
+        : this.state.target === "remote" ? "Type into T3"
+        : this.state.mode === "voice" ? "Voice reply" : "Typed reply";
+      col.text(heading, { size: u(26), color: C.accent, alignH: ui.align.CENTER_H, gapAfter: u(10) });
       if (this.state.text) {
         col.card([{ text: this.state.text, size: u(22) }], { color: 0x1d1830 });
-        col.buttons([{ label: this.state.sending ? "Sending…" : "Send", color: 0x1f6f43, onTap: () => this.send() }]);
+        col.buttons([{ label: this.state.sending ? "Sending…" : this.state.target === "new" ? "Start" : "Send", color: 0x1f6f43, onTap: () => this.send(true) }]);
+        if (this.state.target === "remote") col.buttons([{ label: "Insert only", onTap: () => this.send(false) }], { h: u(54), size: u(20) });
         col.buttons([
           { label: "Redo", onTap: () => this.openKeyboard(this.state.mode) },
           { label: this.state.mode === "voice" ? "Type" : "Voice", onTap: () => { this.state.mode = this.state.mode === "voice" ? "text" : "voice"; this.openKeyboard(this.state.mode); } },
@@ -92,7 +111,7 @@ Page(
         ], { size: u(21) });
       }
       if (this.state.note) col.text(this.state.note, { size: u(19), color: C.warn, alignH: ui.align.CENTER_H });
-      col.buttons([{ label: "Cancel", color: 0x2a1212, onTap: () => back() }], { h: u(54), size: u(20) });
+      col.buttons([{ label: "Cancel", color: 0x2a1212, onTap: () => router.back() }], { h: u(54), size: u(20) });
       col.end();
     },
 

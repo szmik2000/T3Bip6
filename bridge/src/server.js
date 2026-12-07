@@ -5,7 +5,8 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { config } from "./config.js";
-import { answerQuestion, getMedia, getThread, listThreads, sendMessage } from "./threads.js";
+import { answerQuestion, getActivity, getMedia, getThread, launchThread, listProjects, listThreads, sendMessage, stopThread } from "./threads.js";
+import { remoteFrame, remoteKey, remoteOpen, remoteScroll, remoteTap, remoteType } from "./remote.js";
 import { readPage, renderMedia } from "./media.js";
 import { callTool } from "./t3.js";
 
@@ -48,8 +49,26 @@ const routes = [
     const t3 = await callTool("t3_thread_list", { allProjects: true, limit: 1 }).then(() => true, (e) => e.message);
     return { ok: true, t3, screen: config.screen };
   }],
+  ["GET", /^\/api\/projects$/, async () => listProjects()],
   ["GET", /^\/api\/threads$/, async ({ url }) =>
-    listThreads({ limit: clamp(url.searchParams.get("limit"), 1, 50, 20), cursor: clamp(url.searchParams.get("cursor"), 0, 1e6, 0) })],
+    listThreads({
+      limit: clamp(url.searchParams.get("limit"), 1, 50, 20),
+      cursor: clamp(url.searchParams.get("cursor"), 0, 1e6, 0),
+      projectId: url.searchParams.get("projectId") || undefined,
+    })],
+  ["POST", /^\/api\/threads$/, async ({ req }) => {
+    const body = await readBody(req);
+    return launchThread({ projectId: body.projectId || undefined, text: body.text });
+  }],
+  ["GET", /^\/api\/threads\/([^/]+)\/activity$/, async ({ url, m }) =>
+    getActivity(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 60, 25) })],
+  ["POST", /^\/api\/threads\/([^/]+)\/stop$/, async ({ m }) => stopThread(decodeURIComponent(m[1]))],
+  ["POST", /^\/api\/remote\/open$/, async ({ req }) => remoteOpen(await readBody(req))],
+  ["GET", /^\/api\/remote\/frame$/, async () => remoteFrame()],
+  ["POST", /^\/api\/remote\/tap$/, async ({ req }) => remoteTap(await readBody(req))],
+  ["POST", /^\/api\/remote\/scroll$/, async ({ req }) => remoteScroll(await readBody(req))],
+  ["POST", /^\/api\/remote\/type$/, async ({ req }) => remoteType(await readBody(req))],
+  ["POST", /^\/api\/remote\/key$/, async ({ req }) => remoteKey(await readBody(req))],
   ["GET", /^\/api\/threads\/([^/]+)$/, async ({ url, m }) =>
     getThread(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 30, 8) })],
   ["POST", /^\/api\/threads\/([^/]+)\/messages$/, async ({ req, m }) => {
