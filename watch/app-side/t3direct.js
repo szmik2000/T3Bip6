@@ -33,7 +33,7 @@ async function rpc(cfg, method, params, notify) {
   const msg = { jsonrpc: "2.0", method, params };
   if (!notify) msg.id = ++seq;
   const res = await fetch({ url: `${cfg.url}/mcp`, method: "POST", headers, body: JSON.stringify(msg) });
-  if (res.status === 401) throw Object.assign(new Error("T3 token expired — pair again in the Zepp app settings."), { auth: true });
+  if (res.status === 401) throw Object.assign(new Error("T3 token expired. It renews by itself next time the phone reaches the PC bridge."), { auth: true });
   if (res.status === 404 && sessionId) throw Object.assign(new Error("session expired"), { session: true });
   if (res.status >= 400) throw new Error(`T3 error ${res.status}`);
   if (notify) return null;

@@ -3,6 +3,7 @@
 // so text features keep working away from home without the bridge.
 import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
+import { networkInterfaces } from "node:os";
 import { config } from "./config.js";
 import { issueMcpToken } from "./t3.js";
 
@@ -62,14 +63,36 @@ export async function redeem(code) {
     throw Object.assign(new Error("Wrong or expired pairing code."), { status: 403 });
   }
   current = null; // one use
-  const [t3Url, token] = await Promise.all([
+  return { apiKey: config.apiKey, ...(await phoneRefresh({ renewToken: true })) };
+}
+
+/** Every address the phone might reach this bridge at (LAN + Tailscale). */
+export async function bridgeUrls() {
+  const urls = new Set();
+  for (const a of Object.values(networkInterfaces()).flat()) {
+    if (!a || a.family !== "IPv4" || a.internal || a.address.startsWith("169.254.")) continue;
+    // Skip Hyper-V / WSL virtual switches; the phone can't reach those.
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(a.address)) continue;
+    urls.add(`http://${a.address}:${config.port}`);
+  }
+  const ts = (await run(process.platform === "win32" ? "C:/Program Files/Tailscale/tailscale.exe" : "tailscale", ["ip", "-4"])).trim().split(/\s+/)[0];
+  if (/^100\.\d+\.\d+\.\d+$/.test(ts || "")) urls.add(`http://${ts}:${config.port}`);
+  return [...urls];
+}
+
+/**
+ * What the phone needs to keep working on its own: current bridge addresses,
+ * the T3 Connect address, and (when asked) a fresh 30-day T3 token.
+ */
+export async function phoneRefresh({ renewToken = false } = {}) {
+  const [urls, t3Url, token] = await Promise.all([
+    bridgeUrls().catch(() => []),
     t3ConnectUrl().catch(() => null),
-    issueMcpToken({ clientName: "T3Bip6 phone (Zepp side service)" }).catch(() => null),
+    renewToken ? issueMcpToken({ clientName: "T3Bip6 phone (Zepp side service)" }).catch(() => null) : null,
   ]);
   return {
-    apiKey: config.apiKey,
+    bridgeUrls: urls,
     t3Url,
-    t3Token: t3Url && token ? token.accessToken : null,
-    t3TokenExpiresAt: t3Url && token ? token.expiresAt : null,
+    ...(token && t3Url ? { t3Token: token.accessToken, t3TokenExpiresAt: token.expiresAt } : {}),
   };
 }

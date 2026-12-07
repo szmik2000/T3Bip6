@@ -9,7 +9,7 @@ import { answerQuestion, getActivity, getMedia, getThread, launchThread, listPro
 import { remoteFrame, remoteKey, remoteOpen, remoteScroll, remoteTap, remoteType } from "./remote.js";
 import { readPage, renderMedia } from "./media.js";
 import { callTool } from "./t3.js";
-import { pairingCode, redeem, t3ConnectUrl } from "./pairing.js";
+import { phoneRefresh, pairingCode, redeem, t3ConnectUrl } from "./pairing.js";
 
 function send(res, status, body, headers = {}) {
   const isBuffer = Buffer.isBuffer(body);
@@ -49,6 +49,10 @@ const routes = [
   ["GET", /^\/api\/health$/, async () => {
     const t3 = await callTool("t3_thread_list", { allProjects: true, limit: 1 }).then(() => true, (e) => e.message);
     return { ok: true, t3, screen: config.screen };
+  }],
+  ["POST", /^\/api\/phone\/refresh$/, async ({ req }) => {
+    const body = await readBody(req);
+    return phoneRefresh({ renewToken: Boolean(body.renewToken) });
   }],
   ["GET", /^\/api\/projects$/, async () => listProjects()],
   ["GET", /^\/api\/threads$/, async ({ url }) =>

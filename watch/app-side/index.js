@@ -42,9 +42,8 @@ function parse(body) {
   }
 }
 
-async function bridgeApi(method, path, body, { timeout = BRIDGE_TIMEOUT_MS, noKey = false } = {}) {
-  const { url, key } = bridgeCfg();
-  if (!url || (!key && !noKey)) throw Object.assign(new Error("Bridge not paired"), { unpaired: true });
+async function rawBridge(url, method, path, body, timeout, noKey) {
+  const { key } = bridgeCfg();
   let res;
   try {
     res = await withTimeout(
@@ -66,6 +65,77 @@ async function bridgeApi(method, path, body, { timeout = BRIDGE_TIMEOUT_MS, noKe
   return data;
 }
 
+/** The bridge's other known addresses (LAN + Tailscale), learned at pairing/refresh. */
+function altUrls(current) {
+  try {
+    return JSON.parse(get("bridgeUrls") || "[]").filter((u) => u && u !== current);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** If the saved address stopped answering (new IP, other network), find one that does. */
+async function failover(current) {
+  for (const u of altUrls(current)) {
+    try {
+      const hello = await rawBridge(u, "GET", "/", undefined, 3000, true);
+      if (hello && hello.name === "T3Bip6 bridge") {
+        set("bridgeUrl", u);
+        return u;
+      }
+    } catch (e) {
+      // try the next one
+    }
+  }
+  return null;
+}
+
+async function bridgeApi(method, path, body, { timeout = BRIDGE_TIMEOUT_MS, noKey = false } = {}) {
+  const { url, key } = bridgeCfg();
+  if (!url || (!key && !noKey)) throw Object.assign(new Error("Bridge not paired"), { unpaired: true });
+  let data;
+  try {
+    data = await rawBridge(url, method, path, body, timeout, noKey);
+  } catch (err) {
+    if (!err.network) throw err;
+    const other = await failover(url);
+    if (!other) throw err;
+    data = await rawBridge(other, method, path, body, timeout, noKey);
+  }
+  if (!noKey) maintain();
+  return data;
+}
+
+function applyRefresh(r) {
+  if (!r) return;
+  if (r.bridgeUrls && r.bridgeUrls.length) set("bridgeUrls", JSON.stringify(r.bridgeUrls));
+  if (r.t3Url) set("t3Url", r.t3Url);
+  if (r.t3Token) {
+    set("t3Token", r.t3Token);
+    set("t3TokenExpiresAt", r.t3TokenExpiresAt || "");
+    set("t3TokenBad", "");
+  }
+}
+
+let lastMaintain = 0;
+/**
+ * Keeps pairing alive without the user: while the bridge is reachable, refresh
+ * its addresses and the T3 Connect URL, and renew the phone's T3 token a week
+ * before it expires (or right away if T3 rejected it).
+ */
+function maintain() {
+  if (Date.now() - lastMaintain < 10 * 60 * 1000) return;
+  lastMaintain = Date.now();
+  const expires = Date.parse(get("t3TokenExpiresAt") || "") || 0;
+  const renewToken = !get("t3Token") || get("t3TokenBad") === "1" || expires - Date.now() < 7 * 24 * 3600 * 1000;
+  const { url } = bridgeCfg();
+  rawBridge(url, "POST", "/api/phone/refresh", { renewToken }, 20000, false)
+    .then(applyRefresh)
+    .catch(() => {
+      lastMaintain = 0; // try again on the next successful call
+    });
+}
+
 /** Redeems a pairing code typed into the settings page. */
 async function pair() {
   const code = get("pairCode").replace(/\D/g, "");
@@ -74,10 +144,7 @@ async function pair() {
   try {
     const r = await bridgeApi("POST", "/api/pair", { code }, { noKey: true, timeout: 20000 });
     set("apiKey", r.apiKey);
-    if (r.t3Url && r.t3Token) {
-      set("t3Url", r.t3Url);
-      set("t3Token", r.t3Token);
-    }
+    applyRefresh(r);
     set("pairCode", "");
     const when = new Date().toISOString().slice(0, 16).replace("T", " ");
     set("pairStatus", `Paired ${when}${r.t3Url ? " · works away from home too" : ""}`);
@@ -106,7 +173,14 @@ async function route(viaBridge, viaDirect) {
       bridgeDownUntil = Date.now() + BRIDGE_RETRY_MS;
     }
   }
-  if (d) return viaDirect(d);
+  if (d) {
+    try {
+      return await viaDirect(d);
+    } catch (err) {
+      if (err.auth) set("t3TokenBad", "1"); // renewed next time the bridge is reachable
+      throw err;
+    }
+  }
   if (b.url && b.key) throw new Error("Can't reach the PC bridge (are you on the same Wi-Fi?)");
   throw new Error("Not paired: open the Zepp app → T3 Chat settings, enter the bridge URL and pairing code.");
 }

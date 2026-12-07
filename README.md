@@ -80,6 +80,10 @@ The bridge can message any thread you have.
 3. The phone pairs right away (or the next time you open the watch app). The status line says "Paired ✓".
 
 Pairing gives the phone the bridge API key, plus its own T3 token and your **T3 Connect** address.
+It is a one-time step. After that the phone keeps itself paired: whenever it reaches the bridge, it refreshes
+the bridge's addresses (LAN + Tailscale) and the T3 Connect URL, and renews its 30-day T3 token a week before
+expiry (or right away if T3 rejects it). If the saved bridge address stops answering, it tries the others.
+To make the LAN address permanent, give the PC a DHCP reservation in your router.
 
 ### Away from home (T3 Connect)
 
