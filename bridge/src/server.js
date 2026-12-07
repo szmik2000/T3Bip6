@@ -9,6 +9,7 @@ import { answerQuestion, getActivity, getMedia, getThread, launchThread, listPro
 import { remoteFrame, remoteKey, remoteOpen, remoteScroll, remoteTap, remoteType } from "./remote.js";
 import { readPage, renderMedia } from "./media.js";
 import { callTool } from "./t3.js";
+import { pairingCode, redeem, t3ConnectUrl } from "./pairing.js";
 
 function send(res, status, body, headers = {}) {
   const isBuffer = Buffer.isBuffer(body);
@@ -92,6 +93,38 @@ const routes = [
   }],
 ];
 
+function isLoopback(req) {
+  const a = req.socket.remoteAddress || "";
+  return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+}
+
+function lanUrls() {
+  return Object.values(networkInterfaces()).flat()
+    .filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254."))
+    .map((a) => "http://" + a.address + ":" + config.port);
+}
+
+/** Shows the pairing code, only to a browser on this PC. */
+function pairPage(req, res) {
+  if (!isLoopback(req)) return send(res, 403, { error: "Open this page on the PC running the bridge." });
+  const { code, expiresAt } = pairingCode();
+  const mins = Math.max(1, Math.round((expiresAt - Date.now()) / 60000));
+  const urls = lanUrls().map((u) => "<li><code>" + u + "</code></li>").join("");
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  res.end(PAIR_HTML.replace("{{urls}}", urls).replace("{{mins}}", String(mins)).replace("{{code}}", code));
+}
+
+const PAIR_HTML = [
+  '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>T3Bip6 pairing</title>',
+  "<style>body{font-family:system-ui,sans-serif;background:#0d0d12;color:#eee;display:grid;place-items:center;min-height:100vh;margin:0}",
+  "main{max-width:440px;padding:24px}h1{font-size:18px;color:#9ab}.code{font-size:64px;letter-spacing:10px;font-weight:700;color:#6cf;margin:8px 0}",
+  "code{color:#fc6}li{margin:4px 0}p{color:#aab;line-height:1.5}</style>",
+  "<main><h1>Pair T3 Chat</h1><p>In the Zepp app: your watch → App settings → T3 Chat.</p>",
+  "<p>1. Bridge URL (phone on the same Wi‑Fi):</p><ul>{{urls}}</ul>",
+  '<p>2. Pairing code (valid ~{{mins}} min, single use):</p><div class="code">{{code}}</div>',
+  "<p>Reload this page for a new code after it has been used.</p></main>",
+].join("");
+
 function clamp(value, min, max, fallback) {
   const n = Number(value);
   return Number.isFinite(n) && value !== null && value !== "" ? Math.min(max, Math.max(min, Math.floor(n))) : fallback;
@@ -101,6 +134,15 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://bridge");
   const started = Date.now();
   if (url.pathname === "/") return send(res, 200, { name: "T3Bip6 bridge", ok: true });
+  if (url.pathname === "/pair" && req.method === "GET") return pairPage(req, res);
+  if (url.pathname === "/api/pair" && req.method === "POST") {
+    try {
+      const body = await readBody(req);
+      return send(res, 200, await redeem(body.code));
+    } catch (err) {
+      return send(res, err.status || 500, { error: err.message });
+    }
+  }
   if (!authorised(req, url)) return send(res, 401, { error: "bad or missing api key" });
   const route = routes.find(([method, re]) => method === req.method && re.test(url.pathname));
   if (!route) return send(res, 404, { error: "not found" });
@@ -115,10 +157,9 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(config.port, config.host, () => {
-  const addrs = Object.values(networkInterfaces()).flat()
-    .filter((a) => a && a.family === "IPv4" && !a.internal)
-    .map((a) => `  http://${a.address}:${config.port}`);
-  console.log(`T3Bip6 bridge listening on port ${config.port}. Reachable at:\n${addrs.join("\n")}`);
-  console.log(`API key: ${config.apiKey}`);
+server.listen(config.port, config.host, async () => {
+  console.log(`T3Bip6 bridge listening on port ${config.port}. Reachable at:\n${lanUrls().map((u) => `  ${u}`).join("\n")}`);
+  console.log(`Pairing code: ${pairingCode().code}  (fresh code any time: http://127.0.0.1:${config.port}/pair)`);
+  const t3 = await t3ConnectUrl().catch(() => null);
+  console.log(t3 ? `T3 Connect address (phone uses it for text when away): ${t3}` : "T3 Connect not detected; away-from-home text mode disabled.");
 });

@@ -52,13 +52,17 @@ async function postJson(url, body) {
   return json;
 }
 
-/** Full sign-in. `access` is the runtime-mode ceiling for threads the bridge may message. */
-export async function login({ access = "full-access" } = {}) {
+/**
+ * Runs T3's MCP OAuth flow on the local server and returns a fresh token.
+ * `access` is the runtime-mode ceiling for threads the token may message.
+ * The token also works through T3 Connect's public address.
+ */
+export async function issueMcpToken({ access = "full-access", clientName = CLIENT_NAME } = {}) {
   const origin = serverOrigin();
   const resource = `${origin}/mcp`;
 
   const client = await postJson(`${origin}/oauth/mcp/register`, {
-    client_name: CLIENT_NAME,
+    client_name: clientName,
     redirect_uris: [REDIRECT_URI],
     grant_types: ["authorization_code"],
     response_types: ["code"],
@@ -119,12 +123,17 @@ export async function login({ access = "full-access" } = {}) {
   const token = await tokenRes.json();
   if (!tokenRes.ok || !token.access_token) throw new Error(`Token exchange failed: ${JSON.stringify(token)}`);
 
-  const saved = {
+  return {
     accessToken: token.access_token,
     expiresAt: new Date(Date.now() + token.expires_in * 1000).toISOString(),
     scope: token.scope,
     access,
   };
+}
+
+/** Sign-in for the bridge itself; the token is saved in .data/t3-token.json. */
+export async function login({ access = "full-access" } = {}) {
+  const saved = await issueMcpToken({ access });
   writeJson(TOKEN_PATH, saved);
   return saved;
 }

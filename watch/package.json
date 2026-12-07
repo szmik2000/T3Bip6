@@ -7,7 +7,10 @@
   "scripts": {
     "build": "zeus build",
     "preview": "zeus preview",
-    "dev": "zeus dev"
+    "dev": "zeus dev",
+    "deploy": "node scripts/deploy.mjs install",
+    "shot": "node scripts/deploy.mjs shot",
+    "deploy:shot": "node scripts/deploy.mjs both"
   },
   "devDependencies": {
     "@zeppos/device-types": "^4.0.0"

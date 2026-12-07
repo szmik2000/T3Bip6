@@ -73,6 +73,21 @@ Windows may ask to allow Node through the firewall the first time. Allow it on *
 The API key protects every endpoint. Only expose the bridge over HTTPS or a private network.
 The bridge can message any thread you have.
 
+### Pairing the phone
+
+1. With the bridge running, open **http://127.0.0.1:8787/pair** on the PC. It shows the bridge URL and a 6-digit code.
+2. In the **Zepp app**, open your watch, then **App settings → T3 Chat**. Enter the **Bridge URL** and the **Pairing code**.
+3. The phone pairs right away (or the next time you open the watch app). The status line says "Paired ✓".
+
+Pairing gives the phone the bridge API key, plus its own T3 token and your **T3 Connect** address.
+
+### Away from home (T3 Connect)
+
+If T3 Connect is on (`t3 status`), T3 is already reachable over HTTPS from anywhere. That's the same
+route the T3 phone app uses. After pairing, the phone uses it automatically whenever the PC bridge is
+unreachable, for everything text-based: thread list, reading, replies, questions, Stop, new threads and Activity.
+Media rendering and Remote T3 still need the bridge (same Wi-Fi or Tailscale).
+
 ## 2. Watch app
 
 ```powershell
@@ -81,8 +96,17 @@ npm install
 zeus preview      # pick "Amazfit Bip 6", then scan the QR in Zepp → Developer Mode → Scan
 ```
 
-Then, in the **Zepp app** on your phone, open your watch's page, go to **App settings → T3 Chat**,
-and enter the **Bridge URL** and **API key**.
+Then pair it (see above).
+
+### Deploying without QR codes (Developer Bridge)
+
+In the Zepp app, open **Developer Mode → + → Bridge** and keep that screen open. Then run:
+
+```powershell
+npm run deploy        # build + install on the watch
+npm run shot          # screenshot of the watch -> watch/dist/screenshots/
+npm run deploy:shot   # both
+```
 
 On the watch, open **T3 Chat** from the app list.
 
