@@ -33,6 +33,16 @@ function runT3Cli(args) {
   });
 }
 
+export function createPairingCode({ scopes = [], label = "T3Bip6" } = {}) {
+  return runT3Cli([
+    "auth", "pairing", "create",
+    ...scopes.flatMap((s) => ["--scope", s]),
+    "--ttl", "5m",
+    "--label", label,
+    "--json",
+  ]).then((out) => JSON.parse(out.slice(out.indexOf("{"))).credential);
+}
+
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 
 async function postJson(url, body) {
@@ -76,14 +86,7 @@ export async function issueMcpToken({ access = "full-access", clientName = CLIEN
     : access === "full-access"
       ? ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"]
       : ["orchestration:read", "orchestration:operate"];
-  const pairingOut = await runT3Cli([
-    "auth", "pairing", "create",
-    ...scopes.flatMap((s) => ["--scope", s]),
-    "--ttl", "5m",
-    "--label", "T3Bip6 bridge sign-in",
-    "--json",
-  ]);
-  const pairing = JSON.parse(pairingOut.slice(pairingOut.indexOf("{")));
+  const credential = await createPairingCode({ scopes, label: "T3Bip6 bridge sign-in" });
 
   const verifier = b64url(randomBytes(48));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
@@ -99,7 +102,7 @@ export async function issueMcpToken({ access = "full-access", clientName = CLIEN
   };
   const decision = await postJson(`${origin}/oauth/mcp/decision`, {
     authorization,
-    decision: { _tag: "pairing-code", access, code: pairing.credential },
+    decision: { _tag: "pairing-code", access, code: credential },
   });
   const redirect = new URL(decision.redirectTo);
   if (redirect.searchParams.get("error")) {
@@ -131,11 +134,21 @@ export async function issueMcpToken({ access = "full-access", clientName = CLIEN
   };
 }
 
+let loginPromise = null;
+
 /** Sign-in for the bridge itself; the token is saved in .data/t3-token.json. */
-export async function login({ access = "full-access" } = {}) {
-  const saved = await issueMcpToken({ access });
-  writeJson(TOKEN_PATH, saved);
-  return saved;
+export function login({ access = "full-access" } = {}) {
+  if (!loginPromise) {
+    loginPromise = issueMcpToken({ access })
+      .then((saved) => {
+        writeJson(TOKEN_PATH, saved);
+        return saved;
+      })
+      .finally(() => {
+        loginPromise = null;
+      });
+  }
+  return loginPromise;
 }
 
 function loadToken() {
@@ -172,21 +185,61 @@ function getClient() {
   return clientPromise;
 }
 
-export class ToolError extends Error {}
+export class ToolError extends Error {
+  constructor(message) {
+    super(message);
+    this.status = 422;
+  }
+}
 
-/** Calls a T3 MCP tool and returns its structured result. Reconnects (and re-signs-in) once on failure. */
-export async function callTool(name, args = {}, { retried = false } = {}) {
+function isAuthError(err) {
+  const code = err?.code ?? err?.status ?? err?.statusCode;
+  if (code === 401) return true;
+  const msg = String(err?.message || "");
+  return /\b(?:HTTP\s*401|status(?:\s+code)?\s*401|401\s+Unauthorized|invalid_mcp_credential)\b/i.test(msg);
+}
+
+function isBeforeSendError(err) {
+  const codes = [err?.code, err?.status, err?.statusCode, err?.cause?.code, err?.cause?.errno];
+  if (codes.some((c) => c === "ECONNREFUSED" || c === "ENOTFOUND" || c === 404)) return true;
+  const msg = `${err?.message || ""} ${err?.cause?.message || ""}`;
+  return /\b(?:ECONNREFUSED|ENOTFOUND|session not found|HTTP\s*404|status(?:\s+code)?\s*404)\b/i.test(msg);
+}
+
+/** Calls a T3 MCP tool and returns its structured result. Reconnects once on reads; never auto-replays non-idempotent writes after callTool dispatch. */
+export async function callTool(name, args = {}, { retried = false, retry = true } = {}) {
+  let client;
+  try {
+    client = await getClient();
+  } catch (err) {
+    const prev = clientPromise;
+    clientPromise = null;
+    prev?.then((c) => c.close?.()).catch(() => {});
+    const auth = isAuthError(err);
+    if (!retried && (retry || auth)) {
+      if (auth) writeJson(TOKEN_PATH, {});
+      return callTool(name, args, { retried: true, retry });
+    }
+    if (err && typeof err === "object") err.beforeSend = true;
+    throw err;
+  }
   let result;
   try {
-    const client = await getClient();
     result = await client.callTool({ name, arguments: args });
   } catch (err) {
+    const prev = clientPromise;
     clientPromise = null;
-    if (retried) throw err;
-    if (/401|invalid_mcp_credential|Unauthorized/i.test(String(err?.message))) {
-      writeJson(TOKEN_PATH, {});
+    prev?.then((c) => c.close?.()).catch(() => {});
+    const auth = isAuthError(err);
+    if (auth) writeJson(TOKEN_PATH, {});
+    if (!retry || retried) {
+      if (!retry && err && typeof err === "object") {
+        if (auth || isBeforeSendError(err)) err.beforeSend = true;
+        else err.uncertain = true;
+      }
+      throw err;
     }
-    return callTool(name, args, { retried: true });
+    return callTool(name, args, { retried: true, retry });
   }
   if (result.isError) {
     const text = result.content?.find((c) => c.type === "text")?.text || "tool failed";

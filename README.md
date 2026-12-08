@@ -41,7 +41,7 @@ running T3 Code server through T3's own MCP endpoint, the same interface the
 
 ## 1. Bridge (PC)
 
-Requirements: Node 20+, T3 Code running, Chrome or Edge, and `ffmpeg` on PATH (only for video).
+Requirements: Node 22+, T3 Code running, Chrome or Edge, and `ffmpeg` on PATH (only for video).
 
 ```powershell
 cd C:\git\T3Bip6\bridge
@@ -163,5 +163,4 @@ watch/             Zepp OS 4 app (zeus)
 - Permission approvals can't be answered through T3's MCP interface, so use Remote T3 for those.
 - The remote view signs in with a pairing code and keeps its session in `bridge/.data/remote-state.json`.
   Headless Chrome closes after 10 minutes without use.
-- Possible next steps: buzz the watch when a thread finishes (app-service polling), per-project
-  filters, and custom quick replies set from the phone settings page.
+- Possible next steps: buzz the watch when a thread finishes (app-service polling).

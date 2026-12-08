@@ -57,8 +57,7 @@ export async function redeem(code) {
   const now = Date.now();
   while (attempts.length && attempts[0] < now - 60_000) attempts.shift();
   if (attempts.length >= 5) throw Object.assign(new Error("Too many attempts, wait a minute."), { status: 429 });
-  const live = pairingCode();
-  if (String(code || "").trim() !== live.code) {
+  if (!current || current.expiresAt < now || String(code || "").trim() !== current.code) {
     attempts.push(now);
     throw Object.assign(new Error("Wrong or expired pairing code."), { status: 403 });
   }
@@ -66,8 +65,8 @@ export async function redeem(code) {
   return { apiKey: config.apiKey, ...(await phoneRefresh({ renewToken: true })) };
 }
 
-/** Every address the phone might reach this bridge at (LAN + Tailscale). */
-export async function bridgeUrls() {
+/** Reachable LAN addresses for this PC (skips loopback, link-local, Hyper-V/WSL switches). */
+export function lanUrls() {
   const urls = new Set();
   for (const a of Object.values(networkInterfaces()).flat()) {
     if (!a || a.family !== "IPv4" || a.internal || a.address.startsWith("169.254.")) continue;
@@ -75,6 +74,12 @@ export async function bridgeUrls() {
     if (/^172\.(1[6-9]|2\d|3[01])\./.test(a.address)) continue;
     urls.add(`http://${a.address}:${config.port}`);
   }
+  return [...urls];
+}
+
+/** Every address the phone might reach this bridge at (LAN + Tailscale). */
+export async function bridgeUrls() {
+  const urls = new Set(lanUrls());
   const ts = (await run(process.platform === "win32" ? "C:/Program Files/Tailscale/tailscale.exe" : "tailscale", ["ip", "-4"])).trim().split(/\s+/)[0];
   if (/^100\.\d+\.\d+\.\d+$/.test(ts || "")) urls.add(`http://${ts}:${config.port}`);
   return [...urls];

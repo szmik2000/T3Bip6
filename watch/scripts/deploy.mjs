@@ -8,13 +8,43 @@
 // Needs: Zepp app → Profile → your watch → Developer Mode → "+" → Bridge
 // (keep that screen open), signed in with the same account as `zeus login`.
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.argv[2] || "install";
 const device = process.env.ZEPP_DEVICE || "Amazfit Bip 6";
+const bootstrapPath = join(root, "app-side", "bootstrap.js");
+const EMPTY_BOOTSTRAP = "// Populated temporarily during `npm run deploy` so the watch pairs automatically; never commit secrets here.\nexport default {};\n";
+
+async function seedBootstrap() {
+  if (mode !== "install" && mode !== "both") return;
+  try {
+    const [{ config }, { phoneRefresh }] = await Promise.all([
+      import(pathToFileURL(resolve(root, "..", "bridge", "src", "config.js")).href),
+      import(pathToFileURL(resolve(root, "..", "bridge", "src", "pairing.js")).href),
+    ]);
+    const refresh = await phoneRefresh({ renewToken: true });
+    const data = {
+      bridgeUrl: (refresh.bridgeUrls && refresh.bridgeUrls[0]) || "",
+      apiKey: config.apiKey,
+      ...refresh,
+    };
+    writeFileSync(bootstrapPath, `export default ${JSON.stringify(data)};\n`);
+    console.log(`Auto-pairing baked in (${data.bridgeUrl || "no LAN URL"}${data.t3Url ? " + T3 Connect" : ""}).`);
+  } catch (err) {
+    console.warn(`Skipping auto-pair seed: ${err.message}`);
+  }
+}
+
+function clearBootstrap() {
+  try {
+    writeFileSync(bootstrapPath, EMPTY_BOOTSTRAP);
+  } catch {
+    // ignore
+  }
+}
 
 const child = process.platform === "win32"
   ? spawn("zeus.cmd bridge", { cwd: root, shell: true, stdio: ["pipe", "pipe", "pipe"] })
@@ -102,6 +132,7 @@ async function screenshot() {
 
 let failed = false;
 try {
+  await seedBootstrap();
   await connect();
   if (mode === "install" || mode === "both") await install();
   if (mode === "both") await sleep(5000);
@@ -111,6 +142,7 @@ try {
   failed = true;
   console.error(`FAILED: ${err.message}`);
 } finally {
+  clearBootstrap();
   send("exit");
   setTimeout(() => {
     child.kill();

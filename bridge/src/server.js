@@ -3,13 +3,13 @@
 // `x-api-key` header (or ?key= for quick browser checks).
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { networkInterfaces } from "node:os";
 import { config } from "./config.js";
-import { answerQuestion, getActivity, getMedia, getThread, launchThread, listProjects, listThreads, sendMessage, stopThread } from "./threads.js";
+import { answerQuestion, getActivity, getMedia, getThread, getThreadStatus, launchThread, listProjects, listThreads, sendMessage, stopThread } from "./threads.js";
+import { getUsageLimits } from "./usage.js";
 import { remoteFrame, remoteKey, remoteOpen, remoteScroll, remoteTap, remoteType } from "./remote.js";
 import { readPage, renderMedia } from "./media.js";
 import { callTool } from "./t3.js";
-import { phoneRefresh, pairingCode, redeem, t3ConnectUrl } from "./pairing.js";
+import { lanUrls, phoneRefresh, pairingCode, redeem, t3ConnectUrl } from "./pairing.js";
 
 function send(res, status, body, headers = {}) {
   const isBuffer = Buffer.isBuffer(body);
@@ -54,28 +54,44 @@ const routes = [
     const body = await readBody(req);
     return phoneRefresh({ renewToken: Boolean(body.renewToken) });
   }],
-  ["GET", /^\/api\/projects$/, async () => listProjects()],
+  ["GET", /^\/api\/projects$/, async ({ url }) =>
+    listProjects({
+      offset: clamp(url.searchParams.get("offset"), 0, 1e5, 0),
+      limit: clamp(url.searchParams.get("limit"), 1, 5000, 60),
+    })],
+  ["GET", /^\/api\/usage$/, async () => getUsageLimits()],
   ["GET", /^\/api\/threads$/, async ({ url }) =>
     listThreads({
-      limit: clamp(url.searchParams.get("limit"), 1, 50, 20),
+      limit: clamp(url.searchParams.get("limit"), 1, 200, 20),
       cursor: clamp(url.searchParams.get("cursor"), 0, 1e6, 0),
       projectId: url.searchParams.get("projectId") || undefined,
     })],
   ["POST", /^\/api\/threads$/, async ({ req }) => {
     const body = await readBody(req);
-    return launchThread({ projectId: body.projectId || undefined, text: body.text });
+    return launchThread({ projectId: body.projectId || undefined, text: body.text, clientRequestId: body.clientRequestId || undefined });
   }],
-  ["GET", /^\/api\/threads\/([^/]+)\/activity$/, async ({ url, m }) =>
-    getActivity(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 60, 25) })],
-  ["POST", /^\/api\/threads\/([^/]+)\/stop$/, async ({ m }) => stopThread(decodeURIComponent(m[1]))],
-  ["POST", /^\/api\/remote\/open$/, async ({ req }) => remoteOpen(await readBody(req))],
+  ["GET", /^\/api\/threads\/([^/]+)\/status$/, async ({ m }) =>
+    getThreadStatus(decodeURIComponent(m[1]))],
+  ["GET", /^\/api\/threads\/([^/]+)\/activity$/, async ({ url, m }) => {
+    const bp = url.searchParams.get("beforePosition");
+    const beforePosition = bp !== null && bp !== "" && Number.isFinite(Number(bp)) ? Math.max(0, Math.floor(Number(bp))) : null;
+    return getActivity(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 80, 25), beforePosition });
+  }],
+  ["POST", /^\/api\/threads\/([^/]+)\/stop$/, async ({ req, m }) => {
+    const body = await readBody(req);
+    return stopThread(decodeURIComponent(m[1]), body.runId || undefined);
+  }],
+  ["POST", /^\/api\/remote\/open$/, async ({ req, signal }) => remoteOpen(await readBody(req), { signal })],
   ["GET", /^\/api\/remote\/frame$/, async () => remoteFrame()],
-  ["POST", /^\/api\/remote\/tap$/, async ({ req }) => remoteTap(await readBody(req))],
-  ["POST", /^\/api\/remote\/scroll$/, async ({ req }) => remoteScroll(await readBody(req))],
-  ["POST", /^\/api\/remote\/type$/, async ({ req }) => remoteType(await readBody(req))],
-  ["POST", /^\/api\/remote\/key$/, async ({ req }) => remoteKey(await readBody(req))],
-  ["GET", /^\/api\/threads\/([^/]+)$/, async ({ url, m }) =>
-    getThread(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 30, 8) })],
+  ["POST", /^\/api\/remote\/tap$/, async ({ req, signal }) => remoteTap(await readBody(req), { signal })],
+  ["POST", /^\/api\/remote\/scroll$/, async ({ req, signal }) => remoteScroll(await readBody(req), { signal })],
+  ["POST", /^\/api\/remote\/type$/, async ({ req, signal }) => remoteType(await readBody(req), { signal })],
+  ["POST", /^\/api\/remote\/key$/, async ({ req, signal }) => remoteKey(await readBody(req), { signal })],
+  ["GET", /^\/api\/threads\/([^/]+)$/, async ({ url, m }) => {
+    const bp = url.searchParams.get("beforePosition");
+    const beforePosition = bp !== null && bp !== "" && Number.isFinite(Number(bp)) ? Math.max(0, Math.floor(Number(bp))) : null;
+    return getThread(decodeURIComponent(m[1]), { limit: clamp(url.searchParams.get("limit"), 1, 100, 8), beforePosition });
+  }],
   ["POST", /^\/api\/threads\/([^/]+)\/messages$/, async ({ req, m }) => {
     const body = await readBody(req);
     return sendMessage(decodeURIComponent(m[1]), body.text, ["auto", "queue", "steer", "restart"].includes(body.mode) ? body.mode : "auto");
@@ -90,7 +106,7 @@ const routes = [
     if (!ref) throw Object.assign(new Error("unknown media"), { status: 404 });
     return renderMedia(ref, Object.fromEntries(url.searchParams));
   }],
-  ["GET", /^\/api\/render\/([a-f0-9]{16})\/(\d+)\.png$/, async ({ m }) => {
+  ["GET", /^\/api\/render\/((?:r[a-f0-9]{15}|[a-f0-9]{16}))\/(\d+)\.png$/, async ({ m }) => {
     const png = readPage(m[1], m[2]);
     if (!png) throw Object.assign(new Error("page not rendered"), { status: 404 });
     return png;
@@ -100,12 +116,6 @@ const routes = [
 function isLoopback(req) {
   const a = req.socket.remoteAddress || "";
   return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
-}
-
-function lanUrls() {
-  return Object.values(networkInterfaces()).flat()
-    .filter((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("169.254."))
-    .map((a) => "http://" + a.address + ":" + config.port);
 }
 
 /** Shows the pairing code, only to a browser on this PC. */
@@ -150,12 +160,18 @@ const server = createServer(async (req, res) => {
   if (!authorised(req, url)) return send(res, 401, { error: "bad or missing api key" });
   const route = routes.find(([method, re]) => method === req.method && re.test(url.pathname));
   if (!route) return send(res, 404, { error: "not found" });
+  const ac = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
   try {
-    const result = await route[2]({ req, url, m: url.pathname.match(route[1]) });
+    const result = await route[2]({ req, url, m: url.pathname.match(route[1]), signal: ac.signal });
     send(res, 200, result);
   } catch (err) {
     console.error(`[${req.method} ${url.pathname}]`, err.message);
-    send(res, err.status || 502, { error: err.message });
+    send(res, err.status || 502, {
+      error: err.message,
+      ...(err.uncertain ? { uncertain: true } : {}),
+      ...(err.beforeSend ? { beforeSend: true } : {}),
+    });
   } finally {
     console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`);
   }
