@@ -28,7 +28,7 @@ AppSettingsPage({
         { color: paired ? "#1a7f37" : "#9a6700", fontSize: "14px" },
       ),
       status ? note(status) : null,
-      field("Bridge URL", "bridgeUrl", "http://192.168.0.27:8787"),
+      field("Bridge URL", "bridgeUrl", "http://<PC IP>:8787"),
       field("Pairing code (6 digits)", "pairCode", "123456"),
       note("The phone pairs as soon as you enter the code (or the next time the watch app opens)."),
       field("Quick replies (separate with |)", "quickReplies", "Continue | Yes, go ahead | Stop and wait for me"),

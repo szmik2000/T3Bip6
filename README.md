@@ -2,6 +2,9 @@
 
 Read and reply to your **T3 Code** sessions from an **Amazfit Bip 6** (Zepp OS 4).
 
+> Unofficial community project. Not affiliated with or endorsed by T3 Code, T3 Chat or Zepp/Amazfit.
+> The watch app's display name "T3 Chat" only describes what it does.
+
 ```
  Watch (Zepp OS app) ──BLE──▶ Phone (Zepp app side service) ──HTTP──▶ PC bridge ──MCP──▶ T3 Code
    thread list, text,          relays requests, downloads            renders media,      threads,
@@ -164,3 +167,7 @@ watch/             Zepp OS 4 app (zeus)
 - The remote view signs in with a pairing code and keeps its session in `bridge/.data/remote-state.json`.
   Headless Chrome closes after 10 minutes without use.
 - Possible next steps: buzz the watch when a thread finishes (app-service polling).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
